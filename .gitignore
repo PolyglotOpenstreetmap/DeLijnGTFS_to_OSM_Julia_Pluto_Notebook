@@ -1,0 +1,17 @@
+# Local source data and generated files
+*.zip
+*.osm
+*.parquet
+export.geojson
+gtfs_parquet/
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+secrets/
+*.secret
+
+# Julia and Pluto local state
+Manifest.toml
+.Pluto.jl/
