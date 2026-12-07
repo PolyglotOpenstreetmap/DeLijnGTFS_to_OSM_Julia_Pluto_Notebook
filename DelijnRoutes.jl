@@ -396,6 +396,7 @@ function local_line_snapshot(path, routes, stops)
 
     exact_match(tags) = get(tags, "ref:De_Lijn", "") == line_id || get(tags, "gtfs:route_id", "") in route_ids
     timestamp = scan_local_osm(path) do element
+        element["id"] > 0 && get(element, "action", "") != "delete" || return
         tags = element_tags(element)
         kind = get(tags, "type", "")
         if element["type"] == "relation" && kind in ("route", "route_master")
@@ -475,7 +476,7 @@ function osm_member(type, ref, role="")
     return Dict{String, Any}("type" => type, "ref" => ref, "role" => role)
 end
 
-function stop_members(sequence, stops, platforms, placeholders, mode)
+function stop_members(sequence, stops, platforms, placeholders, mode; create_new)
     members = Dict{String, Any}[]
     previous_id = nothing
     for stop_id in sequence
@@ -485,6 +486,10 @@ function stop_members(sequence, stops, platforms, placeholders, mode)
         ref = stop_ref(stop)
         platform = closest_platform(stop, get(platforms, ref, Any[]))
         if isnothing(platform)
+            if !create_new
+                push!(members, osm_member("node", 0, "platform"))
+                continue
+            end
             platform = get!(placeholders, stop_id) do
                 if ismissing(stop.stop_lat) || ismissing(stop.stop_lon)
                     error("Missing GTFS coordinates for stop $stop_id.")
@@ -502,12 +507,13 @@ function stop_members(sequence, stops, platforms, placeholders, mode)
 end
 
 function platform_zone(stop, candidates)
-    isempty(candidates) && return stop_zone(stop)
-    zone = tag(closest_platform(stop, candidates), "zone:De_Lijn")
+    platform = closest_platform(stop, candidates)
+    isnothing(platform) && return stop_zone(stop)
+    zone = tag(platform, "zone:De_Lijn")
     return isempty(zone) ? stop_zone(stop) : zone
 end
 
-function build_osm(routes, patterns, stops, elements; upload_no=true)
+function build_osm(routes, patterns, stops, elements; upload_no=true, create_new=false)
     line_id = only(unique(routes.line_id))
     default_network = NETWORKS[string(first(line_id))]
     stop_info = Dict(stop.stop_id => stop for stop in eachrow(stops))
@@ -517,15 +523,24 @@ function build_osm(routes, patterns, stops, elements; upload_no=true)
     masters = filter(el -> el["type"] == "relation" && tag(el, "type") == "route_master", elements)
     placeholders = Dict{String, Dict{String, Any}}()
     modes = [isequal(route_info[p.route_id].route_type, 0) ? "tram" : "bus" for p in eachrow(patterns)]
-    variants = [stop_members(p.stops, stop_info, platforms, placeholders, mode) for (p, mode) in zip(eachrow(patterns), modes)]
+    variants = [stop_members(p.stops, stop_info, platforms, placeholders, mode; create_new)
+        for (p, mode) in zip(eachrow(patterns), modes)]
     matches = match_routes(eachrow(patterns), variants, existing)
     relations = Dict{String, Any}[]
+    matched = 0
+    skipped = 0
+    preserved_members = 0
     next_id = -length(placeholders)
     new_id() = (next_id -= 1)
 
     for (p, mode, members, match_index) in zip(eachrow(patterns), modes, variants, matches)
         route = route_info[p.route_id]
         old = isnothing(match_index) ? nothing : existing[match_index]
+        if isnothing(old) ? !create_new : !is_exportable_relation(old)
+            skipped += 1
+            continue
+        end
+        matched += !isnothing(old)
         relation = isnothing(old) ? Dict{String, Any}("id" => new_id()) : Dict{String, Any}(old)
         tags = Dict{String, String}(element_tags(relation))
         from_stop = stop_info[first(p.stops)]
@@ -544,10 +559,15 @@ function build_osm(routes, patterns, stops, elements; upload_no=true)
         isempty(color) || (tags["colour"] = startswith(color, '#') ? color : "#$color")
 
         if !isnothing(old)
-            road_members = filter(old["members"]) do member
-                member["type"] == "way" && !startswith(member["role"], "platform") && !startswith(member["role"], "stop")
+            if !create_new && any(member -> member["ref"] == 0, members)
+                members = old["members"]
+                preserved_members += 1
+            else
+                other_members = filter(old["members"]) do member
+                    !(member["role"] in ("platform", "platform_entry_only", "platform_exit_only"))
+                end
+                members = vcat(members, other_members)
             end
-            members = vcat(members, road_members)
         end
         relation["members"] = members
         relation["tags"] = tags
@@ -557,7 +577,8 @@ function build_osm(routes, patterns, stops, elements; upload_no=true)
         push!(relations, relation)
     end
 
-    if !isempty(relations)
+    export_master = length(masters) == 1 ? is_exportable_relation(only(masters)) : isempty(masters) && create_new
+    if !isempty(relations) && export_master
         old = length(masters) == 1 ? only(masters) : nothing
         master = isnothing(old) ? Dict{String, Any}("id" => new_id()) : Dict{String, Any}(old)
         members = Dict{String, Any}[osm_member("relation", route["id"]) for route in relations]
@@ -570,8 +591,8 @@ function build_osm(routes, patterns, stops, elements; upload_no=true)
             "name" => "De Lijn $ref $(nameconversion(text_value(route.route_long_name), ""))"))
         upload_no && (tags["upload"] = "no")
         if !isnothing(old)
-            member_ids = Set(member["ref"] for member in members)
-            members = vcat(members, filter(member -> member["type"] != "relation" || !(member["ref"] in member_ids), old["members"]))
+            old_ids = Set(member["ref"] for member in old["members"] if member["type"] == "relation")
+            members = vcat(old["members"], filter(member -> !(member["ref"] in old_ids), members))
             if members != old["members"] || tags != element_tags(old)
                 master["action"] = "modify"
             end
@@ -580,7 +601,17 @@ function build_osm(routes, patterns, stops, elements; upload_no=true)
         master["tags"] = tags
         push!(relations, master)
     end
-    return (relations=relations, nodes=sort!(collect(values(placeholders)); by=node -> -node["id"]), matched=count(!isnothing, matches))
+    used_nodes = Set(member["ref"] for relation in relations for member in relation["members"]
+        if member["type"] == "node" && member["ref"] < 0)
+    nodes = filter(node -> node["id"] in used_nodes, collect(values(placeholders)))
+    return (relations=relations, nodes=sort!(nodes; by=node -> -node["id"]), matched=matched,
+        skipped=skipped, preserved_members=preserved_members)
+end
+
+function is_exportable_relation(element)
+    version = get(element, "version", nothing)
+    return element["id"] > 0 && overpass_integer(version) && version > 0 &&
+        all(member -> member["ref"] > 0, element["members"])
 end
 
 function write_tags(io, element)

@@ -138,15 +138,21 @@ md"""$(include_upload_no) Add the `upload=no` tag to exported route relations"""
 # ╔═╡ f1ce945a-ae06-4921-bfc9-49cf106dc97e
 md"""$(include_header_upload_no) Add `upload=\"no\"` to the OSM file header"""
 
+# ╔═╡ 825cd973-2257-4878-b21c-3a8b7ce36b41
+md"""$(@bind create_new_osm_objects CheckBox(default=false)) Include new OSM objects for unmatched GTFS data"""
+
 # ╔═╡ aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
 osm_export = if !isnothing(patterns) && !isempty(patterns)
     snapshot = DelijnRoutes.line_osm_data(selected_routes, stops, platforms_query;
         local_osm=local_osm_export, local_geojson=local_geojson_export, allow_live=allow_live_overpass)
     if !isnothing(snapshot)
-        export_data = DelijnRoutes.build_osm(selected_routes, patterns, stops, snapshot.elements; upload_no=include_upload_no)
+        export_data = DelijnRoutes.build_osm(selected_routes, patterns, stops, snapshot.elements;
+            upload_no=include_upload_no, create_new=create_new_osm_objects)
         (filename="De_Lijn_$(line_id)_OSM.osm", xml=DelijnRoutes.osm_xml(export_data.relations, export_data.nodes;
                 include_upload_no=include_header_upload_no),
-            matched=export_data.matched, new_platforms=length(export_data.nodes), source=snapshot.source, timestamp=snapshot.timestamp)
+            matched=export_data.matched, skipped=export_data.skipped, preserved_members=export_data.preserved_members,
+            relation_count=length(export_data.relations), new_platforms=length(export_data.nodes),
+            source=snapshot.source, timestamp=snapshot.timestamp)
     end
 end;
 
@@ -156,11 +162,13 @@ if !isnothing(patterns)
         md"""No GTFS stop sequences are available for this line."""
     elseif isnothing(osm_export)
         md"""The local GeoJSON supplies stops. This line still needs its ordered OSM relation members. Enable Overpass downloads above to fetch them now."""
+    elseif osm_export.relation_count == 0
+        md"""No OSM relations could be safely updated. $(osm_export.skipped) GTFS variants need a match to a versioned OSM relation."""
     else
         osm_file = DownloadButton(osm_export.xml, osm_export.filename)
         snapshot_date = isempty(osm_export.timestamp) ? "" : " ($(osm_export.timestamp))"
         snapshot_label = " · $(osm_export.source)$snapshot_date"
-        summary = md"""**JOSM export** · $(length(patterns.stops)) route variants, $(osm_export.matched) matched to existing relations, $(osm_export.new_platforms) new platform nodes to verify"""
+        summary = md"""**JOSM export** · $(osm_export.matched) matched to existing relations, $(osm_export.skipped) skipped, $(osm_export.new_platforms) new platforms. Existing members kept on $(osm_export.preserved_members) routes with unresolved platforms."""
         attribution = md"""Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)$(snapshot_label)"""
         PlutoUI.ExperimentalLayout.vbox([summary, osm_file, attribution])
     end
@@ -178,7 +186,7 @@ if josm_click == 0
     nothing
 elseif josm_click > last_josm_click[]
     last_josm_click[] = josm_click
-    if isnothing(osm_export) || isnothing(gpx_exports)
+    if isnothing(osm_export) || osm_export.relation_count == 0 || isnothing(gpx_exports)
         md"""Select a line with an available JOSM export."""
     else
         DelijnRoutes.launch_josm(osm_export.filename, osm_export.xml, gpx_exports)
@@ -1106,6 +1114,7 @@ version = "1.2.3+0"
 # ╟─f454d7f0-196c-4071-9c04-c5629e19109c
 # ╠═497c49e1-c704-481c-9186-41f25f34d12c
 # ╟─f1ce945a-ae06-4921-bfc9-49cf106dc97e
+# ╟─825cd973-2257-4878-b21c-3a8b7ce36b41
 # ╠═aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
 # ╠═0674137b-8ec2-4dea-b579-81e250d59eb3
 # ╟─90848c6a-0888-4be6-aeab-c391a37cca38
