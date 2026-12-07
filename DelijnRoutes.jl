@@ -11,6 +11,8 @@ using SHA: sha256
 include("DelijnMatching.jl")
 using .DelijnMatching: match_routes
 include("DelijnOverpass.jl")
+include("DelijnNames.jl")
+using .DelijnNames: nameconversion
 include("DelijnSchedules.jl")
 using .DelijnSchedules: variant_schedules, schedule_html
 include("DelijnStopTable.jl")
@@ -24,6 +26,27 @@ const ENTITIES = [
 ]
 const NETWORKS = Dict("1" => "DLAn", "2" => "DLOV", "3" => "DLVB", "4" => "DLLi", "5" => "DLWV")
 const OVERPASS_CACHE_MAX_AGE = 14 * 86_400
+const GTFS_DOWNLOAD_URL = "https://api.mobilitytwin.brussels/de-lijn/gtfs-parquet"
+
+function extract_gtfs(archive, directory)
+    isfile(archive) || error("GTFS archive not found at $archive.")
+    mkpath(directory)
+    seven_zip = Sys.which("7z")
+    if !isnothing(seven_zip)
+        run(Cmd(`$seven_zip x -y -o$directory $archive`))
+    else
+        unzip = Sys.which("unzip")
+        isnothing(unzip) && error("Install 7-Zip or unzip to extract the GTFS archive.")
+        run(Cmd(`$unzip -o $archive -d $directory`))
+    end
+    return directory
+end
+
+function download_gtfs(token, archive, directory)
+    isempty(strip(token)) && throw(ArgumentError("Enter a bearer token to download the GTFS archive."))
+    Downloads.download(GTFS_DOWNLOAD_URL, archive; headers=["Authorization" => "Bearer $(strip(token))"])
+    return extract_gtfs(archive, directory)
+end
 
 function gtfs_table(directory, table, columns...)
     path = joinpath(directory, "$table.parquet")
@@ -104,8 +127,21 @@ end
 
 function gtfs_stops(directory, patterns)
     stop_ids = Set(Iterators.flatten(patterns.stops))
-    stops = gtfs_table(directory, "stops", :stop_id, :stop_code, :stop_name, :stop_lat, :stop_lon)
+    stops = gtfs_table(directory, "stops", :stop_id, :stop_code, :stop_name, :stop_lat, :stop_lon, :zone_id)
     return filter(row -> row.stop_id in stop_ids, stops)
+end
+
+function stop_zone(stop)
+    zone = hasproperty(stop, :zone_id) ? text_value(stop.zone_id) : ""
+    matched = match(r"([0-9]+)$", zone)
+    return isnothing(matched) ? zone : matched.captures[1]
+end
+
+function platform_zone(stop, candidates)
+    platform = closest_platform(stop, candidates)
+    isnothing(platform) && return stop_zone(stop)
+    zone = tag(platform, "zone:De_Lijn")
+    return isempty(zone) ? stop_zone(stop) : zone
 end
 
 function gtfs_shapes(directory, patterns)
@@ -738,9 +774,10 @@ function stop_members(sequence, stops, platforms, placeholders, mode; require_co
                 if require_coords && (ismissing(stop.stop_lat) || ismissing(stop.stop_lon))
                     error("Missing GTFS coordinates for stop $stop_id.")
                 end
+                converted_name = nameconversion(text_value(stop.stop_name), platform_zone(stop, get(platforms, ref, Any[])))
                 return Dict{String, Any}(
                     "id" => -(length(placeholders) + 1), "type" => "node", "lat" => stop.stop_lat, "lon" => stop.stop_lon,
-                    "tags" => Dict("public_transport" => "platform", mode => "yes", "name" => text_value(stop.stop_name),
+                    "tags" => Dict("public_transport" => "platform", mode => "yes", "name" => converted_name,
                         "ref:De_Lijn" => ref, "fixme" => "Position from GTFS; verify in OpenStreetMap"))
             end
         end
@@ -815,8 +852,10 @@ function build_osm(routes, patterns, stops, elements; include_new_relations=true
 
         relation = isnothing(old) ? Dict{String, Any}("id" => new_id()) : Dict{String, Any}(old)
         tags = Dict{String, String}(element_tags(relation))
-        from = text_value(stop_info[first(p.stops)].stop_name)
-        to = text_value(stop_info[last(p.stops)].stop_name)
+        from_stop = stop_info[first(p.stops)]
+        to_stop = stop_info[last(p.stops)]
+        from = nameconversion(text_value(from_stop.stop_name), platform_zone(from_stop, get(platforms, stop_ref(from_stop), Any[])))
+        to = nameconversion(text_value(to_stop.stop_name), platform_zone(to_stop, get(platforms, stop_ref(to_stop), Any[])))
         ref = text_value(route.route_short_name)
         network = get(tags, "network", default_network)
         mode_label = titlecase(mode)

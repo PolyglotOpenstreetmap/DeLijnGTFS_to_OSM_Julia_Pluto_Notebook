@@ -18,8 +18,9 @@ end
 
 # ╔═╡ 6b1f2527-45f2-4caa-a9e1-9c2c129f4442
 begin
-    using DataFrames, Dates, EzXML, GeoInterface, GeoParquet, JSON, Parquet2, PlutoUI
+    using DataFrames, Dates, Downloads, EzXML, GeoInterface, GeoParquet, JSON, Parquet2, PlutoUI
     include(joinpath(@__DIR__, "DelijnRoutes.jl"))
+    using .DelijnRoutes.DelijnNames: nameconversion, omitlargercitynames, xmlsafe, urlsafe
 end
 
 # ╔═╡ bbda8234-c473-4a56-88b6-092d99e7551a
@@ -31,9 +32,40 @@ Select an entiteit and line to download GTFS route variants linked to OpenStreet
 
 # ╔═╡ 6d9615f5-829e-4666-b015-e6fd7e5d9430
 begin
-    gtfs_directory = get(ENV, "DELIJN_GTFS_DIR", joinpath(dirname(@__DIR__), "gtfs_parquet"))
-    routes = DelijnRoutes.route_catalog(gtfs_directory)
+    default_gtfs_dir = isfile(joinpath(@__DIR__, "gtfs_parquet", "routes.parquet")) ?
+        joinpath(@__DIR__, "gtfs_parquet") : joinpath(dirname(@__DIR__), "gtfs_parquet")
+    gtfs_directory = get(ENV, "DELIJN_GTFS_DIR", default_gtfs_dir)
+    gtfs_archive = joinpath(@__DIR__, "de-lijn-gtfs.parquet.zip")
 end;
+
+# ╔═╡ 97c1479d-29e4-4af0-969b-6d3d35015393
+@bind gtfs_token TextField(60; placeholder="MobilityTwin bearer token")
+
+# ╔═╡ 13ad0394-43e6-40da-a5d8-61dcaa55d4f1
+@bind download_gtfs_click CounterButton("Download and extract GTFS")
+
+# ╔═╡ d2dfc9c4-5c45-4816-a7cb-1c949a75c2f0
+md"""Enter your MobilityTwin bearer token above, then click **Download and extract GTFS** if GTFS Parquet data is missing. The token is used only for the request and is not saved."""
+
+# ╔═╡ 194ab0fb-b3d5-4db4-b579-8862c7dc5052
+begin
+    gtfs_setup_message = if isfile(joinpath(gtfs_directory, "routes.parquet"))
+        "GTFS data is ready at `$(gtfs_directory)`."
+    elseif download_gtfs_click > 0 && !isempty(gtfs_token)
+        DelijnRoutes.download_gtfs(gtfs_token, gtfs_archive, gtfs_directory)
+        "Downloaded and extracted GTFS data to `$(gtfs_directory)`."
+    elseif isfile(gtfs_archive)
+        DelijnRoutes.extract_gtfs(gtfs_archive, gtfs_directory)
+        "Extracted GTFS data to `$(gtfs_directory)`."
+    else
+        "GTFS Parquet data is missing. Enter your bearer token and select Download and extract GTFS. The token is not saved."
+    end
+    gtfs_ready = isfile(joinpath(gtfs_directory, "routes.parquet"))
+    routes = gtfs_ready ? DelijnRoutes.route_catalog(gtfs_directory) : DataFrame()
+end;
+
+# ╔═╡ 81e9fc44-6115-4b79-9c79-8df9b051bc1c
+md"""$(gtfs_setup_message)"""
 
 # ╔═╡ ecb87886-33a3-4f34-814e-9b9316782753
 md"""**Entiteit** $(@bind entity Select(["" => "Select an entiteit"; DelijnRoutes.ENTITIES]))"""
@@ -59,7 +91,7 @@ patterns = isempty(selected_routes) ? nothing : DelijnRoutes.stop_patterns(gtfs_
 stops = isnothing(patterns) ? nothing : DelijnRoutes.gtfs_stops(gtfs_directory, patterns);
 
 # ╔═╡ 586f4009-42d2-406f-ac70-509ee0bd7492
-platforms_query = DelijnRoutes.platform_query(gtfs_directory);
+platforms_query = gtfs_ready ? DelijnRoutes.platform_query(gtfs_directory) : "";
 
 # ╔═╡ 42d58251-681b-46c0-a478-d97b6ffabf15
 begin
@@ -1170,6 +1202,11 @@ version = "1.2.3+0"
 # ╠═6b1f2527-45f2-4caa-a9e1-9c2c129f4442
 # ╟─bbda8234-c473-4a56-88b6-092d99e7551a
 # ╠═6d9615f5-829e-4666-b015-e6fd7e5d9430
+# ╟─97c1479d-29e4-4af0-969b-6d3d35015393
+# ╟─13ad0394-43e6-40da-a5d8-61dcaa55d4f1
+# ╟─d2dfc9c4-5c45-4816-a7cb-1c949a75c2f0
+# ╠═194ab0fb-b3d5-4db4-b579-8862c7dc5052
+# ╟─81e9fc44-6115-4b79-9c79-8df9b051bc1c
 # ╟─ecb87886-33a3-4f34-814e-9b9316782753
 # ╟─b6c558e2-e766-49c7-8ce5-f184aebc8d66
 # ╠═58df7349-f6c7-453d-9a28-cf428795631c
