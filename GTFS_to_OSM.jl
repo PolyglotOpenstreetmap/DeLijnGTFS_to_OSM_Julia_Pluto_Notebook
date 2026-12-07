@@ -132,13 +132,20 @@ end
 # ╔═╡ f454d7f0-196c-4071-9c04-c5629e19109c
 md"""$(include_upload_no) Add the `upload=no` tag to exported route relations"""
 
+# ╔═╡ 497c49e1-c704-481c-9186-41f25f34d12c
+@bind include_upload_never CheckBox(default=true)
+
+# ╔═╡ f1ce945a-ae06-4921-bfc9-49cf106dc97e
+md"""$(include_upload_never) Add `upload=\"never\"` to the OSM file header"""
+
 # ╔═╡ aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
 osm_export = if !isnothing(patterns) && !isempty(patterns)
     snapshot = DelijnRoutes.line_osm_data(selected_routes, stops, platforms_query;
         local_osm=local_osm_export, local_geojson=local_geojson_export, allow_live=allow_live_overpass)
     if !isnothing(snapshot)
         export_data = DelijnRoutes.build_osm(selected_routes, patterns, stops, snapshot.elements; upload_no=include_upload_no)
-        (filename="De_Lijn_$(line_id)_OSM.osm", xml=DelijnRoutes.osm_xml(export_data.relations, export_data.nodes),
+        (filename="De_Lijn_$(line_id)_OSM.osm", xml=DelijnRoutes.osm_xml(export_data.relations, export_data.nodes;
+                include_upload_never=include_upload_never),
             matched=export_data.matched, new_platforms=length(export_data.nodes), source=snapshot.source, timestamp=snapshot.timestamp)
     end
 end;
@@ -1097,6 +1104,8 @@ version = "1.2.3+0"
 # ╠═af43d1b3-0d8a-40ee-bfc9-052300095e00
 # ╠═b6b5c976-f3b4-4aeb-97d7-117b159fa777
 # ╟─f454d7f0-196c-4071-9c04-c5629e19109c
+# ╠═497c49e1-c704-481c-9186-41f25f34d12c
+# ╟─f1ce945a-ae06-4921-bfc9-49cf106dc97e
 # ╠═aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
 # ╠═0674137b-8ec2-4dea-b579-81e250d59eb3
 # ╟─90848c6a-0888-4be6-aeab-c391a37cca38

@@ -591,10 +591,11 @@ function write_tags(io, element)
     end
 end
 
-function osm_xml(relations, nodes=[])
+function osm_xml(relations, nodes=[]; include_upload_never=true)
     return sprint() do io
         println(io, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
-        println(io, "<osm version=\"0.6\" generator=\"De Lijn GTFS to OSM\" upload=\"never\">")
+        upload_attribute = include_upload_never ? " upload=\"never\"" : ""
+        println(io, "<osm version=\"0.6\" generator=\"De Lijn GTFS to OSM\"$upload_attribute>")
         for node in nodes
             println(io, "  <node id=\"$(node["id"])\" lat=\"$(node["lat"])\" lon=\"$(node["lon"])\">")
             write_tags(io, node)
