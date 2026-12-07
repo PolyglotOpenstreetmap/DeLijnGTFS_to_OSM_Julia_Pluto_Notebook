@@ -53,8 +53,9 @@ end
 
 """Return the OSM relation index for each matched GTFS variant, or `nothing`.
 
-An exact shape ID takes precedence. Otherwise a match requires strong ordered
-platform overlap. Each match must be the unique best choice in both directions.
+An exact shape ID takes precedence. Remaining variants are matched to suitable
+existing relations by minimizing the mismatch in served stops (insertions +
+deletions relative to the longest common ordered platform subsequence).
 """
 function match_routes(patterns, platform_members, relations)
     variants = collect(patterns)
@@ -90,23 +91,33 @@ function match_routes(patterns, platform_members, relations)
     matches = fill!(Vector{Union{Nothing,Int}}(undef, length(variants)), nothing)
     assign_mutual_matches!(matches, exact_scores)
 
-    # Preserve ambiguous exact IDs for review instead of assigning them by overlap.
-    has_exact_variant = map(row -> any(!isnothing, row), eachrow(exact_scores))
-    has_exact_relation = map(column -> any(!isnothing, column), eachcol(exact_scores))
-    overlap_scores = map(CartesianIndices(size(exact_scores))) do index
-        i, j = Tuple(index)
-        if !unique_relations[j] || has_exact_variant[i] || has_exact_relation[j] || !route_compatible(i, j)
-            return nothing
+    matched_relations = Set{Int}(j for j in matches if !isnothing(j))
+    candidates = Tuple{Int,Int,Bool,Int,Int}[]
+    for i in eachindex(variants)
+        isnothing(matches[i]) || continue
+        left = gtfs_refs[i]
+        isempty(left) && continue
+        for j in eachindex(relations)
+            unique_relations[j] || continue
+            j in matched_relations && continue
+            right = osm_refs[j]
+            isempty(right) && continue
+            shared = ordered_overlap(left, right)
+            shared >= 2 && 2 * shared >= min(length(left), length(right)) || continue
+            mismatch = length(left) + length(right) - 2 * shared
+            route_id_match = !isempty(osm_route_ids[j]) && isequal(osm_route_ids[j], variants[i].route_id)
+            push!(candidates, (mismatch, -shared, !route_id_match, i, j))
         end
-
-        left, right = gtfs_refs[i], osm_refs[j]
-        shared = ordered_overlap(left, right)
-        longest = max(length(left), length(right))
-        exact = shared == length(left) == length(right)
-        (shared >= 2 && exact) || (shared >= 3 && 5 * shared >= 4 * longest) || return nothing
-        return (shared // longest, !isempty(osm_route_ids[j]))
     end
-    return assign_mutual_matches!(matches, overlap_scores)
+
+    sort!(candidates)
+    for (_, _, _, i, j) in candidates
+        isnothing(matches[i]) || continue
+        j in matched_relations && continue
+        matches[i] = j
+        push!(matched_relations, j)
+    end
+    return matches
 end
 
 end

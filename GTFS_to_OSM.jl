@@ -18,9 +18,8 @@ end
 
 # ╔═╡ 6b1f2527-45f2-4caa-a9e1-9c2c129f4442
 begin
-    using DataFrames, EzXML, JSON, Parquet2, PlutoUI, Downloads
+    using DataFrames, Dates, EzXML, GeoInterface, GeoParquet, JSON, Parquet2, PlutoUI
     include(joinpath(@__DIR__, "DelijnRoutes.jl"))
-    using .DelijnRoutes.DelijnNames: nameconversion, omitlargercitynames, xmlsafe, urlsafe
 end
 
 # ╔═╡ bbda8234-c473-4a56-88b6-092d99e7551a
@@ -32,39 +31,9 @@ Select an entiteit and line to download GTFS route variants linked to OpenStreet
 
 # ╔═╡ 6d9615f5-829e-4666-b015-e6fd7e5d9430
 begin
-    gtfs_directory = get(ENV, "DELIJN_GTFS_DIR", joinpath(@__DIR__, "gtfs_parquet"))
-    gtfs_archive = joinpath(@__DIR__, "de-lijn-gtfs.parquet.zip")
-    gtfs_ready = isfile(joinpath(gtfs_directory, "routes.parquet"))
+    gtfs_directory = get(ENV, "DELIJN_GTFS_DIR", joinpath(dirname(@__DIR__), "gtfs_parquet"))
+    routes = DelijnRoutes.route_catalog(gtfs_directory)
 end;
-
-# ╔═╡ 97c1479d-29e4-4af0-969b-6d3d35015393
-@bind gtfs_token TextField(60; placeholder="MobilityTwin bearer token")
-
-# ╔═╡ 13ad0394-43e6-40da-a5d8-61dcaa55d4f1
-@bind download_gtfs_click CounterButton("Download and extract GTFS")
-
-# ╔═╡ d2dfc9c4-5c45-4816-a7cb-1c949a75c2f0
-md"""Enter your MobilityTwin bearer token, then select Download and extract GTFS. The token is used only for the request and is not saved. $gtfs_token $download_gtfs_click"""
-
-# ╔═╡ 194ab0fb-b3d5-4db4-b579-8862c7dc5052
-begin
-    gtfs_setup_message = if gtfs_ready
-        "GTFS data is ready at `$(gtfs_directory)`."
-    elseif download_gtfs_click > 0 && !isempty(gtfs_token)
-        DelijnRoutes.download_gtfs(gtfs_token, gtfs_archive, gtfs_directory)
-        "Downloaded and extracted GTFS data to `$(gtfs_directory)`."
-    elseif isfile(gtfs_archive)
-        DelijnRoutes.extract_gtfs(gtfs_archive, gtfs_directory)
-        "Extracted GTFS data to `$(gtfs_directory)`."
-    else
-        "GTFS Parquet data is missing. Enter your bearer token and select Download and extract GTFS. The token is not saved."
-    end
-    gtfs_ready = isfile(joinpath(gtfs_directory, "routes.parquet"))
-    routes = gtfs_ready ? DelijnRoutes.route_catalog(gtfs_directory) : DataFrame()
-end;
-
-# ╔═╡ 81e9fc44-6115-4b79-9c79-8df9b051bc1c
-md"""$(gtfs_setup_message)"""
 
 # ╔═╡ ecb87886-33a3-4f34-814e-9b9316782753
 md"""**Entiteit** $(@bind entity Select(["" => "Select an entiteit"; DelijnRoutes.ENTITIES]))"""
@@ -75,15 +44,6 @@ begin
     placeholder = isempty(entity) ? "Select an entiteit first" : "Select a line"
     md"""**Line** $(@bind line_id Select(["" => placeholder; options]))"""
 end
-
-# ╔═╡ f454d7f0-196c-4071-9c04-c5629e19109c
-md"""$(@bind include_upload_no CheckBox(default=true)) Add the `upload=no` tag to exported route relations"""
-
-# ╔═╡ f1ce945a-ae06-4921-bfc9-49cf106dc97e
-md"""$(@bind include_header_upload_no CheckBox(default=true)) Add `upload="no"` to the OSM file header"""
-
-# ╔═╡ 825cd973-2257-4878-b21c-3a8b7ce36b41
-md"""$(@bind create_new_osm_objects CheckBox(default=false)) Include new route relations and stops for unmatched GTFS data"""
 
 # ╔═╡ 58df7349-f6c7-453d-9a28-cf428795631c
 selected_routes = if !isempty(entity) && startswith(line_id, entity)
@@ -104,19 +64,73 @@ platforms_query = DelijnRoutes.platform_query(gtfs_directory);
 # ╔═╡ 42d58251-681b-46c0-a478-d97b6ffabf15
 begin
     local_osm_export = get(ENV, "DELIJN_OSM_EXPORT", joinpath(dirname(@__DIR__), "export.osm"))
-    local_geojson_export = joinpath(@__DIR__, "export.geojson")
+    local_geoparquet_export = get(ENV, "DELIJN_OSM_GEOPARQUET", joinpath(@__DIR__, "export.parquet"))
     overpass_control = @bind allow_live_overpass CheckBox(default=false)
     if DelijnRoutes.fresh_osm_file(local_osm_export)
         md"""Using local **$(basename(local_osm_export))** for OpenStreetMap data."""
     else
-        md"""$(overpass_control) Allow Overpass downloads before the local GeoJSON expires"""
+        md"""$(overpass_control) Allow Overpass downloads before the local GeoParquet expires"""
     end
 end
 
+# ╔═╡ c8e2a1d4-7f3b-4e92-a51c-6d8f0b234e19
+begin
+    uploadbox = @bind upload_false CheckBox(default=true)
+    relationsbox = @bind include_new_relations CheckBox(default=true)
+    stopsbox = @bind include_new_stops CheckBox(default=true)
+    uncommonbox = @bind exclude_uncommon CheckBox(default=false)
+    PlutoUI.ExperimentalLayout.vbox([
+        md"""**OSM export options**""",
+        md"""$(uploadbox) Set `upload="false"`""",
+        md"""$(relationsbox) Include new relations""",
+        md"""$(stopsbox) Include new stops""",
+        md"""$(uncommonbox) Exclude uncommon / event routes (e.g. feest; keeps weekly single-day/markt routes)""",
+    ])
+end
+
+# ╔═╡ f1a9b2c3-4d5e-4f6a-8b7c-9d0e1f2a3b4c
+osm_snapshot = if !isnothing(patterns) && !isempty(patterns)
+    DelijnRoutes.line_osm_data(selected_routes, stops, platforms_query;
+        local_osm=local_osm_export, local_geoparquet=local_geoparquet_export, allow_live=allow_live_overpass)
+end;
+
+# ╔═╡ 90848c6a-0888-4be6-aeab-c391a37cca38
+begin
+    josm_launcher = get(ENV, "DELIJN_JAVAWS", "/usr/share/icedtea-web/bin/javaws.sh")
+    josm_btn = @bind josm_click CounterButton("Open in JOSM")
+    isfile(josm_launcher) ? josm_btn : nothing
+end
+
+# ╔═╡ 27a8ceb2-5960-45a2-a3ae-43f860513de5
+last_josm_click = Ref(0);
+
+# ╔═╡ a7c3d9e1-5b2f-4a8c-9e1d-3f6b8c4a2d5e
+schedules = isnothing(patterns) || isempty(patterns) ? nothing :
+    DelijnRoutes.variant_schedules(gtfs_directory, selected_routes, patterns, stops);
+
+# ╔═╡ e3b4c5d6-7f8a-4b9c-a1d2-3e4f5a6b7c8d
+begin
+    active_mask = if isnothing(patterns)
+        nothing
+    elseif exclude_uncommon && !isnothing(schedules) && length(schedules.variants) == nrow(patterns)
+        [v.category != :uncommon for v in schedules.variants]
+    else
+        trues(nrow(patterns))
+    end
+    active_patterns = isnothing(active_mask) ? nothing : patterns[active_mask, :]
+    active_schedules = if isnothing(active_mask) || isnothing(schedules) || length(schedules.variants) != length(active_mask)
+        nothing
+    else
+        schedules.variants[active_mask]
+    end
+end;
+
 # ╔═╡ 693159ef-6f9e-4916-a25a-edd0b0127d04
-gpx_exports = if !isnothing(patterns)
-    shapes = DelijnRoutes.gtfs_shapes(gtfs_directory, patterns)
-    DelijnRoutes.gpx_files(shapes, patterns, selected_routes, stops)
+gpx_exports = if !isnothing(active_patterns) && !isempty(active_patterns)
+    shapes = DelijnRoutes.gtfs_shapes(gtfs_directory, active_patterns)
+    gpx_elements = isnothing(osm_snapshot) ? nothing : osm_snapshot.elements
+    DelijnRoutes.gpx_files(shapes, active_patterns, selected_routes, stops;
+        schedules=active_schedules, elements=gpx_elements)
 end;
 
 # ╔═╡ af43d1b3-0d8a-40ee-bfc9-052300095e00
@@ -135,44 +149,16 @@ if !isnothing(gpx_exports)
     end
 end
 
-# ╔═╡ aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
-osm_export = if !isnothing(patterns) && !isempty(patterns)
-    snapshot = DelijnRoutes.line_osm_data(selected_routes, stops, platforms_query;
-        local_osm=local_osm_export, local_geojson=local_geojson_export, allow_live=allow_live_overpass)
-    if !isnothing(snapshot)
-        export_data = DelijnRoutes.build_osm(selected_routes, patterns, stops, snapshot.elements;
-            upload_no=include_upload_no, create_new=create_new_osm_objects)
-        (filename="De_Lijn_$(line_id)_OSM.osm", xml=DelijnRoutes.osm_xml(export_data.relations, export_data.nodes;
-                include_upload_no=include_header_upload_no),
-            matched=export_data.matched, skipped=export_data.skipped, preserved_members=export_data.preserved_members,
-            relation_count=length(export_data.relations), new_platforms=length(export_data.nodes),
-            source=snapshot.source, timestamp=snapshot.timestamp)
-    end
+# ╔═╡ b6b5c976-f3b4-4aeb-97d7-117b159fa777
+osm_export = if !isnothing(osm_snapshot) && !isnothing(active_patterns) && !isempty(active_patterns)
+    export_data = DelijnRoutes.build_osm(selected_routes, active_patterns, stops, osm_snapshot.elements;
+        include_new_relations=include_new_relations, include_new_stops=include_new_stops,
+        schedules=active_schedules, gpx_filenames=DelijnRoutes.gpx_filenames_by_index(gpx_exports))
+    (filename="De_Lijn_$(line_id)_OSM.osm",
+        xml=DelijnRoutes.osm_xml(export_data.relations, export_data.nodes; upload_false=upload_false),
+        matched=export_data.matched, exported_routes=export_data.exported_routes,
+        new_platforms=length(export_data.nodes), source=osm_snapshot.source, timestamp=osm_snapshot.timestamp)
 end;
-
-# ╔═╡ 0674137b-8ec2-4dea-b579-81e250d59eb3
-if !isnothing(patterns)
-    if isempty(patterns)
-        md"""No GTFS stop sequences are available for this line."""
-    elseif isnothing(osm_export)
-        md"""The local GeoJSON supplies stops. This line still needs its ordered OSM relation members. Enable Overpass downloads above to fetch them now."""
-    elseif osm_export.relation_count == 0
-        md"""No OSM relations could be safely updated. $(osm_export.skipped) GTFS variants need a match to a versioned OSM relation."""
-    else
-        osm_file = DownloadButton(osm_export.xml, osm_export.filename)
-        snapshot_date = isempty(osm_export.timestamp) ? "" : " ($(osm_export.timestamp))"
-        snapshot_label = " · $(osm_export.source)$snapshot_date"
-        summary = md"""**JOSM export** · $(osm_export.matched) matched to existing relations, $(osm_export.skipped) skipped, $(osm_export.new_platforms) new platforms. Existing members kept on $(osm_export.preserved_members) routes with unresolved platforms."""
-        attribution = md"""Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)$(snapshot_label)"""
-        PlutoUI.ExperimentalLayout.vbox([summary, osm_file, attribution])
-    end
-end
-
-# ╔═╡ 90848c6a-0888-4be6-aeab-c391a37cca38
-@bind josm_click CounterButton("Open in JOSM")
-
-# ╔═╡ 27a8ceb2-5960-45a2-a3ae-43f860513de5
-last_josm_click = Ref(0);
 
 # ╔═╡ c2aeb919-e5af-4758-9d69-b8a49b4faccc
 if josm_click == 0
@@ -180,7 +166,7 @@ if josm_click == 0
     nothing
 elseif josm_click > last_josm_click[]
     last_josm_click[] = josm_click
-    if isnothing(osm_export) || osm_export.relation_count == 0 || isnothing(gpx_exports)
+    if isnothing(osm_export) || isnothing(gpx_exports)
         md"""Select a line with an available JOSM export."""
     else
         DelijnRoutes.launch_josm(osm_export.filename, osm_export.xml, gpx_exports)
@@ -188,19 +174,62 @@ elseif josm_click > last_josm_click[]
     end
 end
 
+# ╔═╡ 0674137b-8ec2-4dea-b579-81e250d59eb3
+if !isnothing(patterns)
+    if isempty(patterns)
+        md"""No GTFS stop sequences are available for this line."""
+    elseif !isnothing(active_patterns) && isempty(active_patterns)
+        md"""All route variants for this line are flagged as uncommon / event routes. Uncheck the option above to include them."""
+    elseif isnothing(osm_export)
+        md"""The local GeoParquet supplies stops. This line still needs its ordered OSM relation members. Enable Overpass downloads above to fetch them now."""
+    else
+        osm_file = DownloadButton(osm_export.xml, osm_export.filename)
+        snapshot_date = isempty(osm_export.timestamp) ? "" : " ($(osm_export.timestamp))"
+        snapshot_label = " · $(osm_export.source)$snapshot_date"
+        exported = osm_export.exported_routes
+        total = length(active_patterns.stops)
+        matched = osm_export.matched
+        platforms = osm_export.new_platforms
+        summary = md"""**JOSM export** · $exported of $total route variants ($matched matched to existing relations), $platforms new platform nodes to verify"""
+        attribution = md"""Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)$(snapshot_label)"""
+        PlutoUI.ExperimentalLayout.vbox([summary, osm_file, attribution])
+    end
+end
+
+# ╔═╡ b4e8f2a6-1c9d-4e7b-8a3f-5d2c9e1b7a4f
+if !isnothing(schedules) && (!isempty(schedules.variants) || !isempty(schedules.diagnostic))
+    PlutoUI.ExperimentalLayout.vbox([
+        md"""### GTFS schedules & `opening_hours`""",
+        HTML(DelijnRoutes.schedule_html(schedules)),
+    ])
+end
+
+# ╔═╡ d5f1a3c7-9e2b-4d8a-b6c4-2a7e9f1b3d5c
+if !isnothing(active_patterns) && !isempty(active_patterns)
+    stop_elements = isnothing(osm_snapshot) ? nothing : osm_snapshot.elements
+    PlutoUI.ExperimentalLayout.vbox([
+        md"""### Stop sequences (GTFS variants & OSM route relations)""",
+        HTML(DelijnRoutes.stop_sequence_html(selected_routes, active_patterns, stops, stop_elements)),
+    ])
+end
+
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
 DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 EzXML = "8f5d6c58-4d21-5cfd-889c-e3ad7ee6a615"
+GeoInterface = "cf35fbd7-0cd7-5166-be24-54bfbe79505f"
+GeoParquet = "e99870d8-ce00-4fdd-aeee-e09192881159"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 Parquet2 = "98572fba-bba0-415d-956f-fa77e587d26d"
 PlutoUI = "7f904dfe-b85e-4ff6-b463-dae2292396a8"
-Downloads = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 
 [compat]
 DataFrames = "~1.8.3"
 EzXML = "~1.2.3"
+GeoInterface = "~1.6.2"
+GeoParquet = "~0.4.1"
 JSON = "~1.13.4"
 Parquet2 = "~0.2.37"
 PlutoUI = "~0.7.78"
@@ -212,7 +241,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.10.7"
 manifest_format = "2.0"
-project_hash = "d3e48479b206bb9ff1ece601d6dcc271943db923"
+project_hash = "76d18a765894e5d1ae6e69931ff353b279e9e26b"
 
 [[deps.AbstractPlutoDingetjes]]
 deps = ["Pkg"]
@@ -453,6 +482,11 @@ deps = ["ArgTools", "FileWatching", "LibCURL", "NetworkOptions"]
 uuid = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 version = "1.6.0"
 
+[[deps.Extents]]
+git-tree-sha1 = "b309b36a9e02fe7be71270dd8c0fd873625332b4"
+uuid = "411431e0-e8b7-467b-b5e0-f676ba4f2910"
+version = "0.1.6"
+
 [[deps.EzXML]]
 deps = ["Printf", "XML2_jll"]
 git-tree-sha1 = "7ea1aa5869e2626ccae84480e4f37185bc6f41d3"
@@ -505,6 +539,39 @@ version = "0.8.5"
 [[deps.Future]]
 deps = ["Random"]
 uuid = "9fa8497b-333b-5362-9e8d-4d0656e87820"
+
+[[deps.GeoFormatTypes]]
+git-tree-sha1 = "7528a7956248c723d01a0a9b0447bf254bf4da52"
+uuid = "68eda718-8dee-11e9-39e7-89f7f65f511f"
+version = "0.4.5"
+
+[[deps.GeoInterface]]
+deps = ["DataAPI", "Extents", "GeoFormatTypes"]
+git-tree-sha1 = "20f6b13b28c6304104968374f38c24ef71a8ea16"
+uuid = "cf35fbd7-0cd7-5166-be24-54bfbe79505f"
+version = "1.6.2"
+
+    [deps.GeoInterface.extensions]
+    GeoInterfaceMakieExt = ["Makie", "GeometryBasics"]
+    GeoInterfaceRecipesBaseExt = "RecipesBase"
+
+    [deps.GeoInterface.weakdeps]
+    GeometryBasics = "5c1252a2-5f33-56bf-86c9-59e7332b4326"
+    Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
+    RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+
+[[deps.GeoParquet]]
+deps = ["DataAPI", "DataFrames", "Extents", "GeoFormatTypes", "GeoInterface", "JSON", "Parquet2", "PrecompileTools", "Tables", "WellKnownGeometry"]
+git-tree-sha1 = "99fe030e8dcaf4fab82184aeb844eb401699ae94"
+uuid = "e99870d8-ce00-4fdd-aeee-e09192881159"
+version = "0.4.1"
+
+    [deps.GeoParquet.extensions]
+    QuackIOExt = ["QuackIO", "DuckDB_jll"]
+
+    [deps.GeoParquet.weakdeps]
+    DuckDB_jll = "2cbbab25-fc8b-58cf-88d4-687a02676033"
+    QuackIO = "7b8617ff-c43a-4c37-a28b-ad5a1791f8ae"
 
 [[deps.Hyperscript]]
 deps = ["Test"]
@@ -1040,6 +1107,20 @@ git-tree-sha1 = "0716e01c3b40413de5dedbc9c5c69f27cddfddfc"
 uuid = "ea10d353-3f73-51f8-a26c-33c1cb351aa5"
 version = "1.4.3"
 
+[[deps.WellKnownGeometry]]
+deps = ["GeoFormatTypes", "GeoInterface", "PrecompileTools"]
+git-tree-sha1 = "e92055e4a7161554cce8f07645fea68f3e9b61f2"
+uuid = "0f680547-7be7-4555-8820-bb198eeb646b"
+version = "0.2.9"
+
+    [deps.WellKnownGeometry.extensions]
+    WellKnownGeometryMakieExt = "Makie"
+    WellKnownGeometryRecipesBaseExt = "RecipesBase"
+
+    [deps.WellKnownGeometry.weakdeps]
+    Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
+    RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+
 [[deps.XML2_jll]]
 deps = ["Artifacts", "LazyJLLWrappers", "Libdl", "Libiconv_jll", "Zlib_jll"]
 git-tree-sha1 = "23e76d5b9bfd8d95f4b33eab4ce964e724ce8534"
@@ -1089,16 +1170,8 @@ version = "1.2.3+0"
 # ╠═6b1f2527-45f2-4caa-a9e1-9c2c129f4442
 # ╟─bbda8234-c473-4a56-88b6-092d99e7551a
 # ╠═6d9615f5-829e-4666-b015-e6fd7e5d9430
-# ╠═194ab0fb-b3d5-4db4-b579-8862c7dc5052
-# ╟─81e9fc44-6115-4b79-9c79-8df9b051bc1c
-# ╠═97c1479d-29e4-4af0-969b-6d3d35015393
-# ╠═13ad0394-43e6-40da-a5d8-61dcaa55d4f1
-# ╟─d2dfc9c4-5c45-4816-a7cb-1c949a75c2f0
 # ╟─ecb87886-33a3-4f34-814e-9b9316782753
 # ╟─b6c558e2-e766-49c7-8ce5-f184aebc8d66
-# ╟─f454d7f0-196c-4071-9c04-c5629e19109c
-# ╟─f1ce945a-ae06-4921-bfc9-49cf106dc97e
-# ╟─825cd973-2257-4878-b21c-3a8b7ce36b41
 # ╠═58df7349-f6c7-453d-9a28-cf428795631c
 # ╠═a21241ee-f807-48ed-899f-4d4ef07646ee
 # ╠═8b7b1f68-0e22-4a2d-b95d-4c968c42a95e
@@ -1106,10 +1179,16 @@ version = "1.2.3+0"
 # ╟─42d58251-681b-46c0-a478-d97b6ffabf15
 # ╠═693159ef-6f9e-4916-a25a-edd0b0127d04
 # ╠═af43d1b3-0d8a-40ee-bfc9-052300095e00
-# ╠═aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
+# ╟─c8e2a1d4-7f3b-4e92-a51c-6d8f0b234e19
+# ╠═e3b4c5d6-7f8a-4b9c-a1d2-3e4f5a6b7c8d
+# ╠═f1a9b2c3-4d5e-4f6a-8b7c-9d0e1f2a3b4c
+# ╠═b6b5c976-f3b4-4aeb-97d7-117b159fa777
 # ╠═0674137b-8ec2-4dea-b579-81e250d59eb3
 # ╟─90848c6a-0888-4be6-aeab-c391a37cca38
 # ╠═27a8ceb2-5960-45a2-a3ae-43f860513de5
 # ╠═c2aeb919-e5af-4758-9d69-b8a49b4faccc
+# ╠═a7c3d9e1-5b2f-4a8c-9e1d-3f6b8c4a2d5e
+# ╟─b4e8f2a6-1c9d-4e7b-8a3f-5d2c9e1b7a4f
+# ╟─d5f1a3c7-9e2b-4d8a-b6c4-2a7e9f1b3d5c
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002

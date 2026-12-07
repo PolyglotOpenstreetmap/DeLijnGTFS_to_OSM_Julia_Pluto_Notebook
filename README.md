@@ -1,27 +1,49 @@
-# De Lijn GTFS to OSM Pluto notebook
+# De Lijn GTFS to OSM
 
-A Pluto notebook for exploring De Lijn GTFS routes, matching stops and route relations in OpenStreetMap, exporting GPX tracks and OSM XML, and opening the exports in JOSM.
+Interactive Pluto notebook (`GTFS_to_OSM.jl`) served via `PlutoSliderServer.jl` to inspect De Lijn GTFS route variants, schedules (`opening_hours`), stop sequences against OpenStreetMap relations, and export `.osm` + `.gpx` files for JOSM.
 
-## Requirements
+## Deploying on Oracle Cloud Always Free
 
-- Julia 1.10 or later
-- Pluto.jl
-- The packages listed in the notebook's embedded Pluto project
-- A MobilityTwin bearer token, if you want the notebook to download the De Lijn GTFS Parquet ZIP
-- `zip` and a Java Web Start launcher for the optional ZIP and JOSM actions
+The `Dockerfile` uses `julia:1.10`, which natively supports both **ARM64 (`VM.Standard.A1.Flex`, up to 4 OCPU / 24 GB RAM Always Free)** and **x86_64**.
 
-## Run
+### 1. Create the VM
+1. In Oracle Cloud Console, create an Ubuntu 22.04/24.04 instance with shape **`VM.Standard.A1.Flex`** (e.g. 2 OCPU, 12 GB RAM — well within Always Free).
+2. In your VCN **Subnet → Security List → Ingress Rules**, add a TCP ingress rule for destination port **`7860`** (source `0.0.0.0/0`), or port **`80`/`443`** if using a reverse proxy like Caddy.
 
-Start Pluto with the notebook:
+### 2. Install Docker & open the OS firewall
+```bash
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2
+sudo usermod -aG docker $USER
+# Re-login (or run `newgrp docker`)
 
-```sh
-julia -e 'using Pluto; Pluto.run(notebook="/path/to/GTFS_to_OSM.jl")'
+# Oracle Ubuntu images block non-SSH ports in iptables by default:
+sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 7860 -j ACCEPT
+sudo netfilter-persistent save
 ```
 
-The notebook downloads the De Lijn GTFS Parquet ZIP when its `gtfs_parquet` directory is missing. Enter your own MobilityTwin bearer token in the notebook prompt. The token is sent with the download request and is not written to a file. The archive is extracted locally with `7z` or `unzip`. Set `DELIJN_GTFS_DIR` to use another Parquet directory. The notebook reads a local OSM export from `../export.osm` by default, configurable with `DELIJN_OSM_EXPORT`. Overpass requests can be enabled in the notebook when needed.
+### 3. Copy files and data
+Copy this directory to the VM (e.g. `~/delijn`) and place your GTFS Parquet folder (and optional `export.osm` or `export.parquet`) under `~/delijn/data/`:
 
-The `export.geojson` cache and downloaded GTFS data are local inputs and are not included in this repository. Provide a suitable GeoJSON cache next to the notebook if you want to use its local stop data source.
+```text
+~/delijn/
+├── Dockerfile
+├── docker-compose.yml
+├── GTFS_to_OSM.jl
+├── DelijnRoutes.jl
+├── DelijnMatching.jl
+├── DelijnOverpass.jl
+├── DelijnSchedules.jl
+├── DelijnStopTable.jl
+└── data/
+    ├── gtfs_parquet/
+    └── export.osm        # optional (or export.parquet)
+```
 
-## Local configuration and secrets
+### 4. Build and start
+```bash
+cd ~/delijn
+docker compose up -d --build
+docker compose logs -f
+```
 
-The bearer token is entered into the Pluto notebook when needed. It is not stored in `.env`, source code, or repository files. The `.gitignore` excludes local exports, archives, Parquet data, and local secret files.
+Once started, open `http://<your-vm-public-ip>:7860/` in your browser. To refresh the GTFS feed or `export.osm` later, replace the files in `~/delijn/data/` and run `docker compose restart` (no image rebuild needed).

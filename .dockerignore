@@ -1,0 +1,5 @@
+data/
+gtfs_parquet/
+*.osm
+*.parquet
+.git/

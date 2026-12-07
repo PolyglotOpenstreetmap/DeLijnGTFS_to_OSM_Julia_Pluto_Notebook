@@ -78,7 +78,7 @@ function overpass_xml_record(node, name)
     for key in ("version", "changeset", "uid")
         haskey(node, key) && (element[key] = overpass_xml_number(Int64, node, key))
     end
-    for key in ("timestamp", "user", "action")
+    for key in ("timestamp", "user")
         haskey(node, key) && (element[key] = node[key])
     end
     if haskey(node, "visible")

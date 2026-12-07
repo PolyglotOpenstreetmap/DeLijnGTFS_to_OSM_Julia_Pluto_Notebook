@@ -1,0 +1,17 @@
+services:
+  pluto:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "7860:7860"
+    environment:
+      DELIJN_GTFS_DIR: /home/user/data/gtfs_parquet
+      DELIJN_OSM_EXPORT: /home/user/data/export.osm
+      DELIJN_OSM_GEOPARQUET: /home/user/data/export.parquet
+      DELIJN_OVERPASS_CACHE_DIR: /tmp/delijn-overpass
+    volumes:
+      - ./data:/home/user/data:ro
+      - overpass_cache:/tmp/delijn-overpass
+
+volumes:
+  overpass_cache:
