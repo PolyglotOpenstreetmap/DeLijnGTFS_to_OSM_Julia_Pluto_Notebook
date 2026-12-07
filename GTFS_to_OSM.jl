@@ -133,10 +133,10 @@ end
 md"""$(include_upload_no) Add the `upload=no` tag to exported route relations"""
 
 # ╔═╡ 497c49e1-c704-481c-9186-41f25f34d12c
-@bind include_upload_never CheckBox(default=true)
+@bind include_header_upload_no CheckBox(default=true)
 
 # ╔═╡ f1ce945a-ae06-4921-bfc9-49cf106dc97e
-md"""$(include_upload_never) Add `upload=\"never\"` to the OSM file header"""
+md"""$(include_header_upload_no) Add `upload=\"no\"` to the OSM file header"""
 
 # ╔═╡ aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
 osm_export = if !isnothing(patterns) && !isempty(patterns)
@@ -145,7 +145,7 @@ osm_export = if !isnothing(patterns) && !isempty(patterns)
     if !isnothing(snapshot)
         export_data = DelijnRoutes.build_osm(selected_routes, patterns, stops, snapshot.elements; upload_no=include_upload_no)
         (filename="De_Lijn_$(line_id)_OSM.osm", xml=DelijnRoutes.osm_xml(export_data.relations, export_data.nodes;
-                include_upload_never=include_upload_never),
+                include_upload_no=include_header_upload_no),
             matched=export_data.matched, new_platforms=length(export_data.nodes), source=snapshot.source, timestamp=snapshot.timestamp)
     end
 end;
