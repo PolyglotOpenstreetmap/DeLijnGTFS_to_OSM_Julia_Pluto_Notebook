@@ -10,6 +10,8 @@ using Tar
 include("DelijnMatching.jl")
 using .DelijnMatching: match_routes
 include("DelijnOverpass.jl")
+include("DelijnNames.jl")
+using .DelijnNames: nameconversion
 
 const ENTITIES = [
     "1" => "Antwerpen",
@@ -121,7 +123,7 @@ end
 
 function gtfs_stops(directory, patterns)
     stop_ids = Set(Iterators.flatten(patterns.stops))
-    stops = gtfs_table(directory, "stops", :stop_id, :stop_code, :stop_name, :stop_lat, :stop_lon)
+    stops = gtfs_table(directory, "stops", :stop_id, :stop_code, :stop_name, :stop_lat, :stop_lon, :zone_id)
     return filter(row -> row.stop_id in stop_ids, stops)
 end
 
@@ -152,7 +154,7 @@ end
 function gpx_files(shapes, patterns, routes, stops)
     line_id = only(unique(routes.line_id))
     public_refs = Dict(route.route_id => text_value(route.route_short_name) for route in eachrow(routes))
-    stop_names = Dict(stop.stop_id => text_value(stop.stop_name) for stop in eachrow(stops))
+    stop_names = Dict(stop.stop_id => nameconversion(text_value(stop.stop_name), stop_zone(stop)) for stop in eachrow(stops))
     points_by_shape = Dict(first(points.shape_id) => points for points in groupby(shapes, :shape_id))
     files = Pair{String, String}[]
     for (index, variant) in enumerate(eachrow(patterns))
@@ -168,6 +170,12 @@ function gpx_files(shapes, patterns, routes, stops)
         push!(files, filename => gpx_track(points, name))
     end
     return files
+end
+
+function stop_zone(stop)
+    zone = hasproperty(stop, :zone_id) ? text_value(stop.zone_id) : ""
+    matched = match(r"([0-9]+)$", zone)
+    return isnothing(matched) ? zone : matched.captures[1]
 end
 
 function gpx_zip(files)
@@ -481,15 +489,22 @@ function stop_members(sequence, stops, platforms, placeholders, mode)
                 if ismissing(stop.stop_lat) || ismissing(stop.stop_lon)
                     error("Missing GTFS coordinates for stop $stop_id.")
                 end
+                converted_name = nameconversion(text_value(stop.stop_name), platform_zone(stop, get(platforms, ref, Any[])))
                 return Dict{String, Any}(
                     "id" => -(length(placeholders) + 1), "type" => "node", "lat" => stop.stop_lat, "lon" => stop.stop_lon,
-                    "tags" => Dict("public_transport" => "platform", mode => "yes", "name" => text_value(stop.stop_name),
+                    "tags" => Dict("public_transport" => "platform", mode => "yes", "name" => converted_name,
                         "ref:De_Lijn" => ref, "fixme" => "Position from GTFS; verify in OpenStreetMap"))
             end
         end
         push!(members, osm_member(platform["type"], platform["id"], "platform"))
     end
     return members
+end
+
+function platform_zone(stop, candidates)
+    isempty(candidates) && return stop_zone(stop)
+    zone = tag(closest_platform(stop, candidates), "zone:De_Lijn")
+    return isempty(zone) ? stop_zone(stop) : zone
 end
 
 function build_osm(routes, patterns, stops, elements; upload_no=true)
@@ -513,8 +528,10 @@ function build_osm(routes, patterns, stops, elements; upload_no=true)
         old = isnothing(match_index) ? nothing : existing[match_index]
         relation = isnothing(old) ? Dict{String, Any}("id" => new_id()) : Dict{String, Any}(old)
         tags = Dict{String, String}(element_tags(relation))
-        from = text_value(stop_info[first(p.stops)].stop_name)
-        to = text_value(stop_info[last(p.stops)].stop_name)
+        from_stop = stop_info[first(p.stops)]
+        to_stop = stop_info[last(p.stops)]
+        from = nameconversion(text_value(from_stop.stop_name), platform_zone(from_stop, get(platforms, stop_ref(from_stop), Any[])))
+        to = nameconversion(text_value(to_stop.stop_name), platform_zone(to_stop, get(platforms, stop_ref(to_stop), Any[])))
         ref = text_value(route.route_short_name)
         network = get(tags, "network", default_network)
         merge!(tags, Dict("type" => "route", "route" => mode, "operator" => "De Lijn",
@@ -550,7 +567,7 @@ function build_osm(routes, patterns, stops, elements; upload_no=true)
         network = get(tags, "network", default_network)
         merge!(tags, Dict("type" => "route_master", "route_master" => first(modes), "operator" => "De Lijn",
             "network" => network, "ref" => ref, "ref:De_Lijn" => line_id,
-            "name" => "De Lijn $ref $(text_value(route.route_long_name))"))
+            "name" => "De Lijn $ref $(nameconversion(text_value(route.route_long_name), ""))"))
         upload_no && (tags["upload"] = "no")
         if !isnothing(old)
             member_ids = Set(member["ref"] for member in members)

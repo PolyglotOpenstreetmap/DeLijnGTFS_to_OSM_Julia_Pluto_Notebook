@@ -20,6 +20,7 @@ end
 begin
     using DataFrames, EzXML, JSON, Parquet2, PlutoUI, Downloads
     include(joinpath(@__DIR__, "DelijnRoutes.jl"))
+    using .DelijnRoutes.DelijnNames: nameconversion, omitlargercitynames, xmlsafe, urlsafe
 end
 
 # ╔═╡ bbda8234-c473-4a56-88b6-092d99e7551a
