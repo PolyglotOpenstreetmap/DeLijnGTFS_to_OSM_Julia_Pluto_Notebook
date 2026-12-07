@@ -76,6 +76,15 @@ begin
     md"""**Line** $(@bind line_id Select(["" => placeholder; options]))"""
 end
 
+# ╔═╡ f454d7f0-196c-4071-9c04-c5629e19109c
+md"""$(@bind include_upload_no CheckBox(default=true)) Add the `upload=no` tag to exported route relations"""
+
+# ╔═╡ f1ce945a-ae06-4921-bfc9-49cf106dc97e
+md"""$(@bind include_header_upload_no CheckBox(default=true)) Add `upload="no"` to the OSM file header"""
+
+# ╔═╡ 825cd973-2257-4878-b21c-3a8b7ce36b41
+md"""$(@bind create_new_osm_objects CheckBox(default=false)) Include new route relations and stops for unmatched GTFS data"""
+
 # ╔═╡ 58df7349-f6c7-453d-9a28-cf428795631c
 selected_routes = if !isempty(entity) && startswith(line_id, entity)
     filter(row -> row.line_id == line_id, routes)
@@ -125,15 +134,6 @@ if !isnothing(gpx_exports)
         PlutoUI.ExperimentalLayout.vbox([gpx_summary; downloads])
     end
 end
-
-# ╔═╡ f454d7f0-196c-4071-9c04-c5629e19109c
-md"""$(@bind include_upload_no CheckBox(default=true)) Add the `upload=no` tag to exported route relations"""
-
-# ╔═╡ f1ce945a-ae06-4921-bfc9-49cf106dc97e
-md"""$(@bind include_header_upload_no CheckBox(default=true)) Add `upload="no"` to the OSM file header"""
-
-# ╔═╡ 825cd973-2257-4878-b21c-3a8b7ce36b41
-md"""$(@bind create_new_osm_objects CheckBox(default=false)) Include new route relations and stops for unmatched GTFS data"""
 
 # ╔═╡ aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
 osm_export = if !isnothing(patterns) && !isempty(patterns)
@@ -1089,7 +1089,6 @@ version = "1.2.3+0"
 # ╠═6b1f2527-45f2-4caa-a9e1-9c2c129f4442
 # ╟─bbda8234-c473-4a56-88b6-092d99e7551a
 # ╠═6d9615f5-829e-4666-b015-e6fd7e5d9430
-# ╠═d2dfc9c4-5c45-4816-a7cb-1c949a75c2f0
 # ╠═194ab0fb-b3d5-4db4-b579-8862c7dc5052
 # ╟─81e9fc44-6115-4b79-9c79-8df9b051bc1c
 # ╠═97c1479d-29e4-4af0-969b-6d3d35015393
@@ -1097,6 +1096,9 @@ version = "1.2.3+0"
 # ╟─d2dfc9c4-5c45-4816-a7cb-1c949a75c2f0
 # ╟─ecb87886-33a3-4f34-814e-9b9316782753
 # ╟─b6c558e2-e766-49c7-8ce5-f184aebc8d66
+# ╟─f454d7f0-196c-4071-9c04-c5629e19109c
+# ╟─f1ce945a-ae06-4921-bfc9-49cf106dc97e
+# ╟─825cd973-2257-4878-b21c-3a8b7ce36b41
 # ╠═58df7349-f6c7-453d-9a28-cf428795631c
 # ╠═a21241ee-f807-48ed-899f-4d4ef07646ee
 # ╠═8b7b1f68-0e22-4a2d-b95d-4c968c42a95e
@@ -1104,9 +1106,6 @@ version = "1.2.3+0"
 # ╟─42d58251-681b-46c0-a478-d97b6ffabf15
 # ╠═693159ef-6f9e-4916-a25a-edd0b0127d04
 # ╠═af43d1b3-0d8a-40ee-bfc9-052300095e00
-# ╟─f454d7f0-196c-4071-9c04-c5629e19109c
-# ╟─f1ce945a-ae06-4921-bfc9-49cf106dc97e
-# ╟─825cd973-2257-4878-b21c-3a8b7ce36b41
 # ╠═aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
 # ╠═0674137b-8ec2-4dea-b579-81e250d59eb3
 # ╟─90848c6a-0888-4be6-aeab-c391a37cca38
