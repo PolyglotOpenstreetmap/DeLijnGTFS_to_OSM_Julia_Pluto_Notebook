@@ -126,20 +126,14 @@ if !isnothing(gpx_exports)
     end
 end
 
-# ╔═╡ b6b5c976-f3b4-4aeb-97d7-117b159fa777
-@bind include_upload_no CheckBox(default=true)
-
 # ╔═╡ f454d7f0-196c-4071-9c04-c5629e19109c
-md"""$(include_upload_no) Add the `upload=no` tag to exported route relations"""
-
-# ╔═╡ 497c49e1-c704-481c-9186-41f25f34d12c
-@bind include_header_upload_no CheckBox(default=true)
+md"""$(@bind include_upload_no CheckBox(default=true)) Add the `upload=no` tag to exported route relations"""
 
 # ╔═╡ f1ce945a-ae06-4921-bfc9-49cf106dc97e
-md"""$(include_header_upload_no) Add `upload=\"no\"` to the OSM file header"""
+md"""$(@bind include_header_upload_no CheckBox(default=true)) Add `upload="no"` to the OSM file header"""
 
 # ╔═╡ 825cd973-2257-4878-b21c-3a8b7ce36b41
-md"""$(@bind create_new_osm_objects CheckBox(default=false)) Include new OSM objects for unmatched GTFS data"""
+md"""$(@bind create_new_osm_objects CheckBox(default=false)) Include new route relations and stops for unmatched GTFS data"""
 
 # ╔═╡ aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
 osm_export = if !isnothing(patterns) && !isempty(patterns)
@@ -1110,9 +1104,7 @@ version = "1.2.3+0"
 # ╟─42d58251-681b-46c0-a478-d97b6ffabf15
 # ╠═693159ef-6f9e-4916-a25a-edd0b0127d04
 # ╠═af43d1b3-0d8a-40ee-bfc9-052300095e00
-# ╠═b6b5c976-f3b4-4aeb-97d7-117b159fa777
 # ╟─f454d7f0-196c-4071-9c04-c5629e19109c
-# ╠═497c49e1-c704-481c-9186-41f25f34d12c
 # ╟─f1ce945a-ae06-4921-bfc9-49cf106dc97e
 # ╟─825cd973-2257-4878-b21c-3a8b7ce36b41
 # ╠═aa9f7d8d-90a0-491b-b43c-4c80eaa8f8b1
